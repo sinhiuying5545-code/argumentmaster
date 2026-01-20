@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>吵架道場 14.0 - 雲端版</title>
+    
+    <!-- 引入外部庫 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+HK:wght@400;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root { --fire-red: #ff4400; --danger-yellow: #ffde00; }
+        body {
+            font-family: 'Noto Sans HK', sans-serif;
+            background-color: #1a1a1a;
+            color: #fff;
+            margin: 0; padding: 0;
+            overflow-x: hidden;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        .fire-bg {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle at bottom, #661111 0%, #1a1a1a 100%);
+            z-index: -2;
+        }
+        .burning-text {
+            background: linear-gradient(to bottom, #fff 10%, var(--danger-yellow) 40%, var(--fire-red) 90%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 8px rgba(255, 68, 0, 0.6));
+        }
+        .game-card {
+            background: #fff; color: #000; border: 3px solid #000;
+            box-shadow: 6px 6px 0px var(--fire-red); border-radius: 12px;
+            transition: transform 0.1s;
+        }
+        .mic-btn {
+            width: 100px; height: 100px; border-radius: 50%;
+            border: 6px solid #000; background: #f3f4f6;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 2.5rem; box-shadow: 0 8px 0 #999;
+            transition: all 0.1s;
+        }
+        .mic-btn:active { transform: translateY(4px); box-shadow: 0 4px 0 #666; }
+        .mic-recording { background: var(--fire-red) !important; color: #fff; animation: pulse-ring 1s infinite; }
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(255, 68, 0, 0.7); }
+            70% { box-shadow: 0 0 0 20px rgba(255, 68, 0, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 68, 0, 0); }
+        }
+        .comment-bubble {
+            background: #fef3c7; border-left: 5px solid #f59e0b;
+            padding: 10px; font-weight: 700; color: #92400e;
+            font-size: 0.85rem; margin-top: 10px; border-radius: 4px;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        audio { width: 100%; height: 35px; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const scenarios = [
+            { id: 1, title: "無理取鬧伴侶", trigger: "伴侶：你啱啱望嗰個女仔做咩？你係咪嫌我老呀？分手囉！", keywords: ["望", "女仔", "痴線", "分手", "無理取鬧"], category: "感情" },
+            { id: 2, title: "兜路的士佬", trigger: "司機：哎呀行錯路添，行西隧啦順便睇風景，幾廿蚊豪俾我啦！", keywords: ["西隧", "紅隧", "行錯", "錢", "錶", "風景"], category: "交通" },
+            { id: 3, title: "卸膊同事", trigger: "同事：我今晚約咗人食飯呀，你幫我做埋個Report，聽朝老細要！", keywords: ["幫手", "食飯", "自己做", "收工", "老細", "Report"], category: "職場" },
+            { id: 4, title: "噪音鄰居", trigger: "鄰居：我凌晨打麻雀關你咩事？我喺自己屋企嘈唔得呀？", keywords: ["報警", "嘈", "訓覺", "自私", "管理處", "麻雀"], category: "生活" },
+            { id: 5, title: "外賣等極無", trigger: "外賣仔：我喺樓下等咗你十五分鐘啦！你個地址寫得衰呀！唔送喇！", keywords: ["地址", "等", "退錢", "投訴", "食屎"], category: "飲食" },
+            { id: 6, title: "打尖大媽", trigger: "大媽：後生仔，我趕時間買餸呀，借我打個尖啦，尊重長輩啦！", keywords: ["打尖", "排隊", "尊重", "長輩", "厚臉皮"], category: "生活" }
+        ];
+
+        const App = () => {
+            const [view, setView] = useState('home');
+            const [mode, setMode] = useState('solo');
+            const [currentCase, setCurrentCase] = useState(null);
+            const [gameState, setGameState] = useState('idle');
+            const [currentPlayer, setCurrentPlayer] = useState(1);
+            const [p1Result, setP1Result] = useState(null);
+            const [p2Result, setP2Result] = useState(null);
+            const [isRecording, setIsRecording] = useState(false);
+            const [transcript, setTranscript] = useState("");
+            
+            const recognitionRef = useRef(null);
+            const mediaRecorderRef = useRef(null);
+            const streamRef = useRef(null);
+            const audioChunksRef = useRef([]);
+
+            useEffect(() => {
+                const SpeechRecognition = window.webkitSpeechRecognition || window.SpeechRecognition;
+                if (SpeechRecognition) {
+                    recognitionRef.current = new SpeechRecognition();
+                    recognitionRef.current.continuous = true;
+                    recognitionRef.current.interimResults = true;
+                    recognitionRef.current.lang = 'zh-HK';
+                    recognitionRef.current.onresult = (e) => {
+                        let text = '';
+                        for (let i = e.resultIndex; i < e.results.length; i++) {
+                            text += e.results[i][0].transcript;
+                        }
+                        setTranscript(text); 
+                    };
+                }
+            }, []);
+
+            const getAiComment = (score, text) => {
+                if (!text || text.trim().length < 2) return "你唔出聲係咪想用眼神殺死人？講嘢啦！";
+                if (score > 85) return "嘩！火氣十足，對方已經俾你鬧到還唔到口！";
+                if (score > 60) return "駁得幾好，但語氣可以再狠啲，試下加多幾句感嘆詞。";
+                return "你咁樣係講道理，唔係嘈交呀！再火爆啲！";
+            };
+
+            const startRecording = async () => {
+                setTranscript(""); audioChunksRef.current = [];
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    streamRef.current = stream;
+                    mediaRecorderRef.current = new MediaRecorder(stream);
+                    mediaRecorderRef.current.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
+                    mediaRecorderRef.current.onstop = () => {
+                        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorderRef.current.mimeType });
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        processResult(audioUrl);
+                    };
+                    mediaRecorderRef.current.start();
+                    if(recognitionRef.current) recognitionRef.current.start();
+                    setIsRecording(true);
+                } catch (err) { alert("請確保網址為 HTTPS 且已授權麥克風！"); }
+            };
+
+            const stopRecording = () => {
+                if (mediaRecorderRef.current && isRecording) {
+                    mediaRecorderRef.current.stop();
+                    if(recognitionRef.current) recognitionRef.current.stop();
+                    setIsRecording(false);
+                    if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
+                }
+            };
+
+            const processResult = (audioUrl) => {
+                let score = 30;
+                currentCase.keywords.forEach(k => { if (transcript.includes(k)) score += 15; });
+                const powerWords = ["屌", "撚", "鳩", "柒", "收皮", "垃圾", "廢", "想點"];
+                powerWords.forEach(w => { if (transcript.includes(w)) score += 5; });
+                score = Math.min(100, Math.round(score));
+                const res = { score, text: transcript, audio: audioUrl, comment: getAiComment(score, transcript) };
+                if (mode === 'solo') { setP1Result(res); setGameState('finished'); }
+                else { if (currentPlayer === 1) { setP1Result(res); setCurrentPlayer(2); setTranscript(""); } else { setP2Result(res); setGameState('finished'); } }
+            };
+
+            const reset = () => { setView('home'); setP1Result(null); setP2Result(null); setGameState('idle'); setCurrentPlayer(1); setTranscript(""); };
+
+            if (view === 'home') return (
+                <div className="min-h-screen flex flex-col p-6 relative">
+                    <div className="fire-bg"></div>
+                    <div className="flex-1 flex flex-col items-center justify-center text-center">
+                        <h1 className="text-6xl font-black italic burning-text mb-2 tracking-tighter">吵架道場</h1>
+                        <p className="text-xl font-black text-yellow-400 mb-6 italic">廢話少講，唔起火唔收場。</p>
+                        <div className="bg-black/60 border-l-4 border-red-600 p-4 mb-10 text-left">
+                            <p className="text-gray-300 text-sm font-bold leading-relaxed">
+                                專為手機開發嘅吵架訓練場。透過<span className="text-red-500">語音辨識</span>分析火氣，支援<span className="text-red-500">原聲重溫</span>，讓你檢討戰力！
+                            </p>
+                        </div>
+                        <div className="w-full space-y-4">
+                            <button onClick={() => {setMode('solo'); setView('list');}} className="w-full game-card py-6 flex flex-col items-center"><span className="text-4xl mb-1">👺</span><span className="text-2xl font-black">個人特訓</span></button>
+                            <button onClick={() => {setMode('vs'); setView('list');}} className="w-full game-card py-6 flex flex-col items-center border-yellow-500 shadow-[6px_6px_0px_#eab308]"><span className="text-4xl mb-1">🥊</span><span className="text-2xl font-black">雙人對決</span></button>
+                        </div>
+                    </div>
+                </div>
+            );
+
+            if (view === 'list') return (
+                <div className="min-h-screen p-4 flex flex-col relative">
+                    <div className="fire-bg opacity-50"></div>
+                    <div className="flex justify-between items-center mb-6">
+                        <button onClick={reset} className="bg-white text-black font-black px-4 py-2 border-2 border-black rounded-lg">← 返回</button>
+                        <h2 className="text-xl font-black italic text-white">選擇戰場</h2>
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-3 pb-10 no-scrollbar">
+                        {scenarios.map(s => (
+                            <div key={s.id} onClick={() => {setCurrentCase(s); setView('battle');}} className="game-card p-4 flex items-center gap-4">
+                                <div className="text-3xl">🔥</div>
+                                <div className="flex-1">
+                                    <div className="flex items-center gap-2"><span className="text-[10px] bg-red-600 text-white px-1 font-bold">{s.category}</span><h3 className="font-black text-lg">{s.title}</h3></div>
+                                    <p className="text-gray-500 text-xs italic truncate w-48">"{s.trigger}"</p>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen flex flex-col p-4 relative">
+                    <div className="fire-bg opacity-30"></div>
+                    <div className="flex justify-between items-center mb-4 bg-white text-black p-3 border-4 border-black shadow-[4px_4px_0px_#ff4400]">
+                        <button onClick={reset} className="font-black text-xs underline">退出</button>
+                        <span className="font-black text-sm italic">{currentCase.title}</span>
+                        <div className="bg-red-600 text-white text-[10px] px-2 py-0.5 font-black uppercase">{mode === 'solo' ? 'Training' : 'VS'}</div>
+                    </div>
+                    <div className="bg-black border-4 border-red-600 p-5 mb-6 text-center shadow-[6px_6px_0px_#fff]">
+                        <div className="text-[10px] font-bold text-red-500 mb-1 tracking-widest uppercase">對方發難中：</div>
+                        <h2 className="text-xl font-black leading-tight text-white italic">"{currentCase.trigger}"</h2>
+                    </div>
+                    <div className="flex-1 flex flex-col gap-4 overflow-y-auto no-scrollbar pb-20">
+                        <PlayerCard playerNum={1} result={p1Result} isCurrent={currentPlayer === 1 && gameState !== 'finished'} isRecording={isRecording} onStart={startRecording} onStop={stopRecording} transcript={transcript} />
+                        {mode === 'vs' && <PlayerCard playerNum={2} result={p2Result} isCurrent={currentPlayer === 2 && gameState !== 'finished'} isRecording={isRecording} onStart={startRecording} onStop={stopRecording} transcript={transcript} color="yellow" />}
+                    </div>
+                    {gameState === 'finished' && <ResultModal mode={mode} p1={p1Result} p2={p2Result} onReview={() => setGameState('idle')} onReset={reset} />}
+                </div>
+            );
+        };
+
+        const PlayerCard = ({ playerNum, result, isCurrent, isRecording, onStart, onStop, transcript, color="red" }) => (
+            <div className={`game-card p-4 flex flex-col ${isCurrent ? `ring-4 ring-${color}-600 bg-${color}-50` : ''}`}>
+                <div className={`flex justify-between border-b-2 border-black mb-3 pb-1 font-black text-${color}-600`}>
+                    <span>玩家 {playerNum}</span>
+                    {result && <span>{result.score}分</span>}
+                </div>
+                {result ? (
+                    <div className="space-y-3">
+                        <audio src={result.audio} controls />
+                        <div className="text-xs bg-gray-50 p-2 border border-dashed border-gray-400 font-bold italic">「{result.text || "（無說話紀錄）"}」</div>
+                        <div className="comment-bubble">道場點評：{result.comment}</div>
+                    </div>
+                ) : isCurrent ? (
+                    <div className="flex flex-col items-center py-4">
+                        <button onClick={isRecording ? onStop : onStart} className={`mic-btn ${isRecording ? 'mic-recording' : ''}`}>{isRecording ? '⏹' : '🎙'}</button>
+                        <p className="mt-4 font-black text-sm">{isRecording ? '爆發中!!!' : '點擊錄音開火'}</p>
+                        <div className="mt-3 text-red-600 font-black text-center text-lg h-12 overflow-hidden px-4">{transcript}</div>
+                    </div>
+                ) : <div className="py-10 text-center text-gray-300 font-black italic">WAITING...</div>}
+            </div>
+        );
+
+        const ResultModal = ({ mode, p1, p2, onReview, onReset }) => (
+            <div className="fixed inset-0 bg-black/95 z-[100] flex items-center justify-center p-6 text-center">
+                <div className="game-card p-8 w-full border-yellow-500">
+                    <h2 className="text-4xl font-black mb-4 burning-text italic">{mode === 'solo' ? '修煉完成！' : '戰鬥結束！'}</h2>
+                    <div className="mb-8 text-2xl font-black text-red-600">
+                        {mode === 'solo' ? (
+                            <div>{p1.score > 80 ? '👑 吵架大師' : p1.score > 50 ? '🔥 火氣十足' : '💤 仲未夠火'}<div className="text-5xl mt-2">{p1.score}分</div></div>
+                        ) : (
+                            <div>{p1.score > p2.score ? "玩家 1 完勝！" : p1.score < p2.score ? "玩家 2 完勝！" : "兩敗俱傷！"}</div>
+                        )}
+                    </div>
+                    <div className="flex flex-col gap-4">
+                        <button onClick={onReview} className="bg-black text-white py-4 font-black text-xl rounded-xl">重溫錄音</button>
+                        <button onClick={onReset} className="border-4 border-red-600 py-4 font-black text-xl rounded-xl">下一場修煉</button>
+                    </div>
+                </div>
+            </div>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
